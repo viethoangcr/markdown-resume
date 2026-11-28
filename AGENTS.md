@@ -21,6 +21,9 @@ Read this file before making changes so you preserve security, public-repo priva
   git merge master
 
   # If pnpm-lock.yaml conflicts after upstream dependency updates:
+  # 1. Make sure the merged package.json still lists the fork deps
+  #    (jose, wrangler, @cloudflare/workers-types, nitro-cloudflare-dev, h3).
+  # 2. Taking upstream's lock is only safe because the next step re-adds them.
   git checkout --theirs pnpm-lock.yaml && corepack pnpm install
   ```
 
@@ -35,17 +38,17 @@ Read this file before making changes so you preserve security, public-repo priva
 - `migrations/0001_initial.sql` — D1 SQLite schema (`resumes`, `resume_versions`, `images`, `settings`).
 - `server/utils/cloudflare.ts` & `server/utils/cloudflare.test.ts` — Typed D1 binding helpers, `jose` RS256 Cloudflare Access JWT verification, fail-closed same-origin CSRF checks, magic-byte image MIME sniffing, ID/timestamp validators, and unit tests.
 - `server/middleware/auth.ts` — Protects all `/api/*` routes with Access JWT auth, same-origin CSRF enforcement, `X-Content-Type-Options: nosniff`, and default `Cache-Control: private, no-store`.
-- `server/api/me.get.ts` — Returns authenticated owner info.
 - `server/api/resumes/*` — `index.get.ts`, `[id].get.ts`, `[id].put.ts` (1 MB cap + 60s-throttled snapshots into `resume_versions`, capped at 20 versions/resume), `[id].delete.ts` (soft-delete via `deleted_at`), `[id]/versions.get.ts`, `import.post.ts` (validated batch upsert, max 100 items).
 - `server/api/images/*` — `index.get.ts`, `index.post.ts` (max 1.5 MB safely under D1's 2 MB row limit, server-side PNG/JPEG/GIF/WebP magic-byte check, SVG rejected), `[id].get.ts` (binary stream with `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=3600`), `[id].delete.ts`.
 - `app/utils/cloudStorage.ts` — Frontend `$fetch` client for all `/api/*` calls.
+- `app/utils/storage/*` — Swappable persistence drivers. `resumeStore.ts` / `imageStore.ts` each implement a `local` (upstream IndexedDB) and `cloud` (D1 API) backend; `index.ts` picks one from `NUXT_PUBLIC_STORAGE_DRIVER` (`cloud` default, `local` for upstream parity).
 - `.github/workflows/cloudflare-ci.yml` — Hardened CI/CD workflow for branch `prod` (leaves upstream's `master` GitHub Pages workflow untouched).
 - `.env.cloudflare.example`, `.dev.vars.example`, `CLOUDFLARE.md`, `AGENTS.md` — Placeholder templates and docs.
 
 ### Minimally Touched Upstream Files (and why each edit is needed)
 - `nuxt.config.ts` (+3/-2 lines) — Wraps `defineNuxtConfig(withCloudflare({ ... }))`; both `configs/pwa.ts` and `configs/siteConfig.ts` stay **100% upstream-identical**.
-- `app/utils/database.ts` — Delegates CRUD to `app/utils/cloudStorage.ts`, keeps `if (!isClient) return false` in `switchResume` (prevents unauthenticated SSR fetches on `/edit/:id`), wraps `importResumesFromLocal` in `try/catch`, and keeps `clearResumeStorage()` clearing local IndexedDB only.
-- `app/utils/imageDatabase.ts` — Delegates image CRUD to `app/utils/cloudStorage.ts`, returns `/api/images/<id>`, inlines both `/api/images/<id>` and legacy `./images/<id>` on HTML/DOCX export, and keeps `clearImageStorage()` local-only.
+- `app/utils/database.ts` — Keeps upstream resume business logic; only the persistence primitives (`getStorage`, `saveResume`, delete/duplicate/rename/import writes) delegate to `resumeStore()`. Keeps `if (!isClient) return false` in `switchResume` (no unauthenticated SSR fetches) and `clearResumeStorage()` clearing local IndexedDB only.
+- `app/utils/imageDatabase.ts` — Thin wrapper over `imageStore()`; URL scheme, sorting, inline-on-export and delete semantics come from the active driver. Keeps `clearImageStorage()` local-only.
 - `app/components/images/ImageUpload.vue` — Restricts `accept` to `image/png,image/jpeg,image/webp,image/gif` (max 1.5 MB) and surfaces upload error toasts.
 - `app/components/shared/MainSidebar.vue` — Appends a **Sign out** item (`to: '/cdn-cgi/access/logout', external: true`).
 - `public/sw-images.js` — Lets `/api/*` pass through untouched and falls back to `/api/images/<id>` for legacy `./images/<id>` URLs missing from local IndexedDB.
@@ -65,6 +68,7 @@ Read this file before making changes so you preserve security, public-repo priva
 6. **Fail-closed CSRF & strict image handling**: Keep fail-closed `assertSameOrigin` (full origin scheme+host match, `Sec-Fetch-Site: same-origin`), RS256 pinning in `jwtVerify`, server-side magic-byte MIME validation (no SVG uploads), and `Cache-Control: private, no-store` default on `/api/*`.
 7. **D1 row size limit**: D1 enforces a 2 MB max row/BLOB size; keep `MAX_IMAGE_BYTES = 1_500_000` and `MAX_RESUME_BYTES = 1_000_000`.
 8. **Settings "Erase All Data"**: Must only clear local browser caches/preferences, never wipe cloud D1 tables.
+9. **Storage driver parity**: `local` mode must stay behavior-compatible with upstream (IndexedDB + Service Worker image URLs). Never hard-code `/api/` storage calls in components — go through `app/utils/database.ts` / `app/utils/imageDatabase.ts`.
 
 ---
 
@@ -88,3 +92,12 @@ NUXT_TELEMETRY_DISABLED=1 CI=true corepack pnpm run build:cf
 # 4. Test deploy config generation locally (reads gitignored `.env`, writes `.wrangler/wrangler.deploy.json`)
 corepack pnpm run cf:config
 ```
+
+### Storage modes
+
+`NUXT_PUBLIC_STORAGE_DRIVER` selects the persistence backend at runtime:
+
+- `cloud` (default) — resumes and images go through authenticated `/api/*` to D1.
+- `local` — upstream IndexedDB behavior, images served by `public/sw-images.js`. Use it to compare against upstream or to work on UI without touching D1: `NUXT_PUBLIC_STORAGE_DRIVER=local corepack pnpm run dev`.
+
+Neither mode needs a Cloudflare account locally; see `CLOUDFLARE.md` for how `nitro-cloudflare-dev` emulates the bindings.

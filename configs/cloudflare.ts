@@ -57,6 +57,14 @@ export const withCloudflare = (config: NuxtConfig): NuxtConfig => {
         'process.env.NUXT_APP_BASE_URL': JSON.stringify(baseUrl),
       },
     },
+    runtimeConfig: {
+      ...config.runtimeConfig,
+      public: {
+        ...config.runtimeConfig?.public,
+        // `local` keeps upstream IndexedDB storage; `cloud` uses the D1 API.
+        storageDriver: process.env.NUXT_PUBLIC_STORAGE_DRIVER || 'cloud',
+      },
+    },
     pwa: existingPwa
       ? {
           ...existingPwa,

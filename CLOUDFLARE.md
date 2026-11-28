@@ -29,6 +29,18 @@ git merge master
 git checkout --theirs pnpm-lock.yaml && corepack pnpm install
 ```
 
+## How Local Development Works Without Cloudflare Infrastructure
+
+Nothing in `nuxt dev` touches Cloudflare's network or your account:
+
+- The `nitro-cloudflare-dev` module (added by `configs/cloudflare.ts`) boots a local `workerd`/Miniflare runtime from `wrangler.jsonc` and injects `event.context.cloudflare.env` into every Nitro request, so `getDb()` resolves a real D1 binding.
+- That D1 database is a local SQLite file under `.wrangler/state/v3/d1`, created by `pnpm run db:migrate:local`. Migrations, queries and BLOBs behave like production, but only on disk.
+- `@nuxt/content` uses the same `DB` binding, so content pages work offline.
+- Cloudflare Access never runs locally. `server/utils/cloudflare.ts` honors `ALLOW_DEV_AUTH_BYPASS=true` from `.dev.vars` **only** under `import.meta.dev` and returns a synthetic `dev@local` user, so no JWT/JWKS verification happens.
+- Images are streamed from the local D1 table by `/api/images/:id`; no R2 or CDN is involved.
+
+`NUXT_PUBLIC_STORAGE_DRIVER` picks the data backend: `cloud` (default, D1 API) or `local` (upstream IndexedDB + Service Worker). In `local` mode resume/image data skips D1 entirely, while content still uses the emulated `DB` binding.
+
 ## Local Setup & Commands
 
 1. Copy the example env files (both `.env` and `.dev.vars` are gitignored):

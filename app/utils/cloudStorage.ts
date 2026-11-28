@@ -1,10 +1,5 @@
 import type { ImageListItem, ResumeStorage, ResumeStorageItem } from '~/types'
 
-export interface CloudUser {
-  authenticated: boolean
-  email: string
-}
-
 export interface CloudImageMeta {
   id: string
   name: string
@@ -14,15 +9,6 @@ export interface CloudImageMeta {
 }
 
 export const CLOUD_IMAGE_URL_PREFIX = '/api/images/'
-
-export const fetchCloudUser = async (): Promise<CloudUser | null> => {
-  try {
-    return await $fetch<CloudUser>('/api/me')
-  }
-  catch {
-    return null
-  }
-}
 
 export const fetchCloudResumes = async (): Promise<ResumeStorage> => {
   const res = await $fetch<{ resumes: ResumeStorage }>('/api/resumes')

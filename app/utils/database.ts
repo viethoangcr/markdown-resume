@@ -5,13 +5,7 @@ import {
   getDefaultFullName,
   getDefaultPaperSize,
 } from './defaultSettings'
-import {
-  deleteCloudResume,
-  fetchCloudResume,
-  fetchCloudResumes,
-  importCloudResumes,
-  putCloudResume,
-} from './cloudStorage'
+import { resumeStore } from './storage'
 import { isValidResume } from '~/utils/resumeValidation'
 import type { ResumeStorage, ResumeStorageItem, ResumeStyles, PaperType } from '~/types'
 
@@ -21,7 +15,7 @@ const MARKDOWN_RESUME_KEY = 'MARKDOWN_RESUME_data'
 export const clearResumeStorage = () => localForage.removeItem(MARKDOWN_RESUME_KEY)
 
 export const getStorage = async () =>
-  isClient ? fetchCloudResumes() : null
+  isClient ? resumeStore().read() : null
 
 export const getResumeList = async () => {
   const storage = (await getStorage()) || {}
@@ -77,7 +71,7 @@ export const saveResume = async (
   resume: ResumeStorageItem,
   showToast = true,
 ) => {
-  await putCloudResume(id, resume)
+  await resumeStore().write(id, resume)
 
   if (showToast) {
     const toast = useAppToast()
@@ -165,7 +159,7 @@ export const importResumesFromLocal = async (callback?: () => void) => {
         return
       }
 
-      await importCloudResumes(data as ResumeStorage)
+      await resumeStore().importAll(data as ResumeStorage)
       toast.import(true)
 
       if (callback) callback()
@@ -180,7 +174,7 @@ export const importResumesFromLocal = async (callback?: () => void) => {
 
 export const deleteResume = async (id: string) => {
   const toast = useAppToast()
-  const deletedName = await deleteCloudResume(id)
+  const deletedName = await resumeStore().remove(id)
 
   if (deletedName) {
     toast.delete(deletedName)
@@ -191,7 +185,8 @@ export const switchResume = async (id: string) => {
   if (!isClient) return false
 
   const toast = useAppToast()
-  const resume = await fetchCloudResume(id)
+  const storage = await getStorage()
+  const resume = storage?.[id]
 
   if (resume) {
     setResume(id, resume)
@@ -236,20 +231,16 @@ export const duplicateResume = async (id: string) => {
     resume.name = newName
     resume.update = newId
 
-    await putCloudResume(newId, resume)
+    await resumeStore().write(newId, resume)
     toast.duplicate(originalName, newName)
   }
 }
 
 export const renameResume = async (id: string, name: string) => {
-  const existing = await fetchCloudResume(id)
-  if (!existing) return
+  const existing = await resumeStore().read()
+  if (!existing?.[id]) return
 
-  await putCloudResume(id, {
-    ...existing,
-    name,
-    update: new Date().getTime().toString(),
-  })
+  await resumeStore().write(id, { ...existing[id]!, name })
 
   const toast = useAppToast()
   toast.save()
