@@ -1,0 +1,8 @@
+# Example local Wrangler/Nuxt dev variables.
+# Copy to `.dev.vars` (gitignored) for local `nuxt dev` with emulated D1.
+# ALLOW_DEV_AUTH_BYPASS is only honored when `import.meta.dev` is true and is
+# dead-code eliminated from production Workers builds.
+ALLOW_DEV_AUTH_BYPASS=true
+OWNER_EMAIL=owner@example.com
+TEAM_DOMAIN=https://your-team.cloudflareaccess.com
+POLICY_AUD=your-cloudflare-access-policy-aud

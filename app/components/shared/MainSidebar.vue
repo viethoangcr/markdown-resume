@@ -191,6 +191,12 @@ const navItems = computed<NavigationMenuItem[][]>(() => [
       icon: 'i-ic:outline-settings',
       to: '/settings',
     },
+    {
+      label: 'Sign out',
+      icon: 'i-mdi:logout',
+      to: '/cdn-cgi/access/logout',
+      external: true,
+    },
   ],
 ])
 

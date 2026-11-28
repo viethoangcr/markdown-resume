@@ -1,0 +1,79 @@
+# Cloudflare Workers + D1 Deployment Guide
+
+This fork runs `junian/markdown-resume` as a private, authenticated personal resume workspace on **Cloudflare Workers + D1 + Cloudflare Access (Email OTP)**.
+
+No personal domains, emails, Cloudflare IDs, or secrets are committed to this public repository—all deployment and authentication settings are supplied via gitignored local `.env` / `.dev.vars` files or GitHub Environment secrets/variables.
+
+## Architecture
+
+- **Hosting**: Cloudflare Workers + Workers Static Assets (`wrangler.jsonc`, Nitro `cloudflare_module` preset) bound to your custom subdomain at deploy time (`workers_dev` and `preview_urls` disabled).
+- **Database**: Cloudflare D1 (`migrations/0001_initial.sql`) storing resumes, throttled automatic version history (`resume_versions`, up to 20 snapshots per resume), uploaded images (up to 1.5 MB each, server-side PNG/JPEG/WebP/GIF magic-byte verified), and settings.
+- **Security**:
+  - Entire subdomain gated behind a Cloudflare Access Self-Hosted App with a reusable Allow policy for your email (Email OTP).
+  - Defense-in-depth JWT verification in `server/middleware/auth.ts` (`jose` RS256 verifying `Cf-Access-Jwt-Assertion` against your team JWKS, `POLICY_AUD`, and `OWNER_EMAIL`) plus fail-closed same-origin CSRF checks on mutating `/api/*` requests.
+  - "Erase All Data" in Settings clears local browser caches only; it never deletes cloud D1 data.
+
+## Branching & Syncing Upstream Commits
+
+- **`master`**: Fast-forward mirror of `upstream/master` (`junian/markdown-resume`). Never commit custom changes directly to `master`.
+- **`prod`**: Deployment branch for your Cloudflare Workers instance. All custom feature/fix branches merge into `prod` via PR.
+
+```bash
+# Sync upstream/master -> master (fast-forward only) -> prod
+git fetch upstream
+git checkout master && git merge --ff-only upstream/master
+git checkout prod
+git merge master
+
+# If pnpm-lock.yaml conflicts after upstream dependency updates:
+git checkout --theirs pnpm-lock.yaml && corepack pnpm install
+```
+
+## Local Setup & Commands
+
+1. Copy the example env files (both `.env` and `.dev.vars` are gitignored):
+   ```bash
+   cp .env.cloudflare.example .env
+   cp .dev.vars.example .dev.vars
+   ```
+   Fill in your Cloudflare D1 UUID, custom domain, and Cloudflare Access settings in `.env` and `.dev.vars`.
+
+2. Apply migrations and run locally:
+   ```bash
+   # Apply D1 migrations locally
+   corepack pnpm run db:migrate:local
+
+   # Start local dev server with emulated D1 bindings
+   NUXT_TELEMETRY_DISABLED=1 corepack pnpm run dev
+
+   # Run verification suite
+   corepack pnpm run lint
+   corepack pnpm run typecheck
+   corepack pnpm run test
+   corepack pnpm run build:cf
+
+   # Manual remote deploy (reads `.env` to generate `.wrangler/wrangler.deploy.json`)
+   corepack pnpm run db:migrate:remote
+   corepack pnpm run deploy:cf
+   ```
+
+## GitHub Actions CI/CD (`.github/workflows/cloudflare-ci.yml`)
+
+- Every PR and push to `prod` runs lint, typecheck, unit tests, local D1 migrations, Workers build, `pnpm audit --prod --audit-level=high`, and security/privacy guardrails (verifying `ALLOW_DEV_AUTH_BYPASS` is dead-code eliminated from `.output/server/`, no `.env`/`.dev.vars` committed, no personal IDs/secrets in `wrangler.jsonc`, and `workers_dev: false`).
+- To enable automated deploys on pushes to `prod`, create a GitHub Environment named **`production`** with:
+  - **Environment Variables**:
+    - `SITE_URL`: e.g. `https://cv.example.com`
+    - `CLOUDFLARE_WORKER_NAME`: e.g. `markdown-resume-cv` *(optional)*
+    - `CLOUDFLARE_D1_DATABASE_NAME`: e.g. `markdown-resume-db` *(optional)*
+  - **Environment Secrets**:
+    - `CLOUDFLARE_ACCOUNT_ID`: your Cloudflare account ID
+    - `CLOUDFLARE_D1_DATABASE_ID`: your Cloudflare D1 database UUID
+    - `CLOUDFLARE_CUSTOM_DOMAIN`: e.g. `cv.example.com`
+    - `TEAM_DOMAIN`: e.g. `https://<your-team>.cloudflareaccess.com`
+    - `POLICY_AUD`: your Cloudflare Access application Audience (AUD) tag
+    - `OWNER_EMAIL`: your authorized owner email address
+    - `CLOUDFLARE_API_TOKEN`: custom Cloudflare API token with least-privilege permissions:
+      - **Account → Workers Scripts: Edit**
+      - **Account → D1: Edit**
+      - **Zone → Workers Routes: Edit** (scoped only to your zone)
+- Cloudflare secrets are injected **only** into the final Wrangler deploy/secret-sync step, never during `pnpm install` or `nuxt build`.

@@ -1,0 +1,90 @@
+# Agent Guide — Cloudflare Workers + D1 Fork of `markdown-resume`
+
+This public fork of [`junian/markdown-resume`](https://github.com/junian/markdown-resume) runs as a private, authenticated resume workspace on **Cloudflare Workers + D1 + Cloudflare Access (Email OTP)**.
+
+Read this file before making changes so you preserve security, public-repo privacy, and clean upstream merges.
+
+---
+
+## 1. Git Branching & Upstream Isolation Rules
+
+- **Branches**:
+  - `master`: mirrors `upstream/master` cleanly (`git merge --ff-only upstream/master`). **Never commit fork changes directly to `master`.**
+  - `prod`: production deployment branch. All custom changes land in `prod` via Pull Request, and upstream updates sync `upstream/master → master → prod`.
+- **Isolation principle**: Keep fork logic in dedicated files (`server/`, `migrations/`, `configs/cloudflare.ts`, `scripts/cf-deploy-config.mjs`, `wrangler.jsonc`, `app/utils/cloudStorage.ts`, `.github/workflows/cloudflare-ci.yml`, `.env.cloudflare.example`, `.dev.vars.example`, `CLOUDFLARE.md`, `AGENTS.md`). Avoid unnecessary edits to upstream files.
+- **Public repo privacy rule**: **Never commit** personal domains, emails, Cloudflare Account IDs, D1 UUIDs, Zero Trust team domains, Access `POLICY_AUD` tags, API tokens, `.env`, or `.dev.vars`. All deployment and auth config comes from local gitignored `.env`/`.dev.vars` or GitHub Environment `production` secrets/variables.
+- **Syncing upstream commits**:
+  ```bash
+  git fetch upstream
+  git checkout master && git merge --ff-only upstream/master
+  git checkout prod
+  git merge master
+
+  # If pnpm-lock.yaml conflicts after upstream dependency updates:
+  git checkout --theirs pnpm-lock.yaml && corepack pnpm install
+  ```
+
+---
+
+## 2. What Changed vs. `upstream/master`
+
+### Fork-Only Files (zero upstream merge-conflict surface)
+- `wrangler.jsonc` — Generic public Workers + Static Assets config (`workers_dev: false`, `preview_urls: false`, placeholder D1 `database_id`, observability logs + traces). No personal routes, IDs, or secrets.
+- `scripts/cf-deploy-config.mjs` — Generates gitignored `.wrangler/wrangler.deploy.json` at deploy time from `wrangler.jsonc` + env vars (`.env` locally or GitHub Environment secrets in CI).
+- `configs/cloudflare.ts` — `withCloudflare(config)` wrapper applying `nitro-cloudflare-dev`, `@nuxt/content` D1 adapter, prerendered `/about` & `/privacy` `routeRules`, Nitro `cloudflare_module` preset, Vite `define` for `NUXT_PUBLIC_SITE_URL` / `NUXT_APP_BASE_URL`, and `pwa.workbox.navigateFallback: null`.
+- `migrations/0001_initial.sql` — D1 SQLite schema (`resumes`, `resume_versions`, `images`, `settings`).
+- `server/utils/cloudflare.ts` & `server/utils/cloudflare.test.ts` — Typed D1 binding helpers, `jose` RS256 Cloudflare Access JWT verification, fail-closed same-origin CSRF checks, magic-byte image MIME sniffing, ID/timestamp validators, and unit tests.
+- `server/middleware/auth.ts` — Protects all `/api/*` routes with Access JWT auth, same-origin CSRF enforcement, `X-Content-Type-Options: nosniff`, and default `Cache-Control: private, no-store`.
+- `server/api/me.get.ts` — Returns authenticated owner info.
+- `server/api/resumes/*` — `index.get.ts`, `[id].get.ts`, `[id].put.ts` (1 MB cap + 60s-throttled snapshots into `resume_versions`, capped at 20 versions/resume), `[id].delete.ts` (soft-delete via `deleted_at`), `[id]/versions.get.ts`, `import.post.ts` (validated batch upsert, max 100 items).
+- `server/api/images/*` — `index.get.ts`, `index.post.ts` (max 1.5 MB safely under D1's 2 MB row limit, server-side PNG/JPEG/GIF/WebP magic-byte check, SVG rejected), `[id].get.ts` (binary stream with `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=3600`), `[id].delete.ts`.
+- `app/utils/cloudStorage.ts` — Frontend `$fetch` client for all `/api/*` calls.
+- `.github/workflows/cloudflare-ci.yml` — Hardened CI/CD workflow for branch `prod` (leaves upstream's `master` GitHub Pages workflow untouched).
+- `.env.cloudflare.example`, `.dev.vars.example`, `CLOUDFLARE.md`, `AGENTS.md` — Placeholder templates and docs.
+
+### Minimally Touched Upstream Files (and why each edit is needed)
+- `nuxt.config.ts` (+3/-2 lines) — Wraps `defineNuxtConfig(withCloudflare({ ... }))`; both `configs/pwa.ts` and `configs/siteConfig.ts` stay **100% upstream-identical**.
+- `app/utils/database.ts` — Delegates CRUD to `app/utils/cloudStorage.ts`, keeps `if (!isClient) return false` in `switchResume` (prevents unauthenticated SSR fetches on `/edit/:id`), wraps `importResumesFromLocal` in `try/catch`, and keeps `clearResumeStorage()` clearing local IndexedDB only.
+- `app/utils/imageDatabase.ts` — Delegates image CRUD to `app/utils/cloudStorage.ts`, returns `/api/images/<id>`, inlines both `/api/images/<id>` and legacy `./images/<id>` on HTML/DOCX export, and keeps `clearImageStorage()` local-only.
+- `app/components/images/ImageUpload.vue` — Restricts `accept` to `image/png,image/jpeg,image/webp,image/gif` (max 1.5 MB) and surfaces upload error toasts.
+- `app/components/shared/MainSidebar.vue` — Appends a **Sign out** item (`to: '/cdn-cgi/access/logout', external: true`).
+- `public/sw-images.js` — Lets `/api/*` pass through untouched and falls back to `/api/images/<id>` for legacy `./images/<id>` URLs missing from local IndexedDB.
+- `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` — Adds `jose` (dep), `wrangler`, `@cloudflare/workers-types`, `nitro-cloudflare-dev`, `h3` (devDeps), `workerd: true` in `allowBuilds`, and Cloudflare scripts grouped at the bottom of `"scripts"`.
+- `vitest.config.ts` — Includes `server/**/*.test.ts`.
+- `.gitignore` — Ignores `.wrangler`, `.env`, `.env.*`, `.dev.vars`, `.dev.vars.*`, `worker-configuration.d.ts` (allowing only `*.example` templates).
+
+---
+
+## 3. Security & Runtime Invariants (Do Not Break)
+
+1. **Zero secrets/PII in git**: Keep `wrangler.jsonc` generic (placeholder UUID, no `routes`, no Access `vars`). Pass `TEAM_DOMAIN`, `POLICY_AUD`, `OWNER_EMAIL` as Worker secrets, and D1/domain config via `.env` / GitHub Environment `production`.
+2. **Production dev-bypass elimination**: `ALLOW_DEV_AUTH_BYPASS` must stay strictly inside `if (import.meta.dev)` in `server/utils/cloudflare.ts` so Vite/Nitro dead-code eliminates it from `.output/server/`. CI fails if `ALLOW_DEV_AUTH_BYPASS` appears in `.output/server/` (excluding `*.map`).
+3. **No Access bypass routes**: Keep `"workers_dev": false` and `"preview_urls": false` in `wrangler.jsonc`.
+4. **No PWA `navigateFallback` on Workers SSR**: Keep `pwa.workbox.navigateFallback: null` in `configs/cloudflare.ts`.
+5. **External logout link**: Keep `external: true` on the Sign out item in `MainSidebar.vue`.
+6. **Fail-closed CSRF & strict image handling**: Keep fail-closed `assertSameOrigin` (full origin scheme+host match, `Sec-Fetch-Site: same-origin`), RS256 pinning in `jwtVerify`, server-side magic-byte MIME validation (no SVG uploads), and `Cache-Control: private, no-store` default on `/api/*`.
+7. **D1 row size limit**: D1 enforces a 2 MB max row/BLOB size; keep `MAX_IMAGE_BYTES = 1_500_000` and `MAX_RESUME_BYTES = 1_000_000`.
+8. **Settings "Erase All Data"**: Must only clear local browser caches/preferences, never wipe cloud D1 tables.
+
+---
+
+## 4. Local Development & Verification Commands
+
+Use `corepack pnpm` and `NUXT_TELEMETRY_DISABLED=1`:
+
+```bash
+# 1. Apply local D1 schema (stored in .wrangler/state/v3/d1)
+corepack pnpm run db:migrate:local
+
+# 2. Start local dev server with live local D1 bindings (.dev.vars bypass active only in dev)
+NUXT_TELEMETRY_DISABLED=1 corepack pnpm run dev
+
+# 3. Full pre-commit / CI verification suite
+NUXT_TELEMETRY_DISABLED=1 CI=true corepack pnpm run lint
+NUXT_TELEMETRY_DISABLED=1 CI=true corepack pnpm run typecheck
+corepack pnpm run test
+NUXT_TELEMETRY_DISABLED=1 CI=true corepack pnpm run build:cf
+
+# 4. Test deploy config generation locally (reads gitignored `.env`, writes `.wrangler/wrangler.deploy.json`)
+corepack pnpm run cf:config
+```

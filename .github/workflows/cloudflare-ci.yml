@@ -1,0 +1,197 @@
+name: cloudflare-ci
+
+on:
+  push:
+    branches: [prod]
+  pull_request:
+    branches: [prod]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Deploy to Cloudflare Workers'
+        required: false
+        default: false
+        type: boolean
+
+# Least-privilege default: deny all token permissions unless explicitly granted per job.
+permissions: {}
+
+concurrency:
+  group: cloudflare-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/prod' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Test, Build & Security Checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      NUXT_TELEMETRY_DISABLED: '1'
+      CI: 'true'
+      NUXT_APP_BASE_URL: '/'
+      NUXT_PUBLIC_SITE_URL: 'https://cv.example.com'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Enable Corepack (pnpm)
+        run: corepack enable
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Unit tests
+        run: pnpm run test
+
+      - name: Apply D1 migrations locally
+        run: pnpm run db:migrate:local
+
+      - name: Build Cloudflare Worker
+        run: pnpm run build:cf
+
+      - name: Security, privacy & configuration guardrails
+        run: |
+          set -euo pipefail
+
+          # 1. Confirm no local env/secret files are tracked in git
+          if git ls-files --error-unmatch .dev.vars .env .env.local .env.production 2>/dev/null; then
+            echo "::error::Sensitive local env files must never be committed."
+            exit 1
+          fi
+
+          # 2. Confirm dev auth bypass is dead-code eliminated from production Worker code
+          if grep -rn --exclude='*.map' "ALLOW_DEV_AUTH_BYPASS" .output/server/; then
+            echo "::error::ALLOW_DEV_AUTH_BYPASS leaked into production Worker bundle!"
+            exit 1
+          fi
+
+          # 3. Confirm PWA SW does not register a broken SPA navigateFallback on Workers SSR
+          if grep -q 'createHandlerBoundToURL' .output/public/sw.js; then
+            echo "::error::Unexpected Workbox navigateFallback found in .output/public/sw.js"
+            exit 1
+          fi
+
+          # 4. Confirm public wrangler.jsonc stays generic & Access-hardened (no secrets/personal IDs)
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("wrangler.jsonc", "utf8")
+              .replace(/\/\*[\s\S]*?\*\//g, "")
+              .replace(/^\s*\/\/.*$/gm, "");
+            const cfg = JSON.parse(raw);
+            if (cfg.workers_dev !== false) throw new Error("wrangler.jsonc must set workers_dev: false");
+            if (cfg.preview_urls !== false) throw new Error("wrangler.jsonc must set preview_urls: false");
+            if (cfg.routes && cfg.routes.length > 0) {
+              throw new Error("Keep personal custom domain routes out of public wrangler.jsonc (inject at deploy time)");
+            }
+            const dbId = cfg.d1_databases?.[0]?.database_id;
+            if (dbId !== "00000000-0000-0000-0000-000000000000") {
+              throw new Error("Keep real D1 database_id out of public wrangler.jsonc (use placeholder UUID)");
+            }
+            const forbiddenVars = ["POLICY_AUD", "OWNER_EMAIL", "TEAM_DOMAIN"];
+            for (const key of forbiddenVars) {
+              if (cfg.vars && key in cfg.vars) {
+                throw new Error(`Keep ${key} out of public wrangler.jsonc (use Worker secrets)`);
+              }
+            }
+            console.log("wrangler.jsonc security & privacy assertions passed.");
+          '
+
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level=high
+
+  deploy:
+    name: Deploy to Cloudflare Workers
+    needs: verify
+    if: github.ref == 'refs/heads/prod' && (github.event_name == 'push' || inputs.deploy == true)
+    runs-on: ubuntu-latest
+    env:
+      CI: 'true'
+      NUXT_TELEMETRY_DISABLED: '1'
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Enable Corepack (pnpm)
+        run: corepack enable
+
+      # Install and build WITHOUT any Cloudflare API credentials or Access secrets in env
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build production Cloudflare Worker
+        env:
+          NUXT_PUBLIC_SITE_URL: ${{ vars.SITE_URL }}
+          NUXT_APP_BASE_URL: '/'
+        run: pnpm run build:cf
+
+      # Secrets are scoped strictly to Wrangler commands (never exposed during install/build)
+      - name: Generate deploy config, apply D1 migrations, deploy Worker & sync secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          CLOUDFLARE_CUSTOM_DOMAIN: ${{ secrets.CLOUDFLARE_CUSTOM_DOMAIN }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+          CLOUDFLARE_D1_DATABASE_NAME: ${{ vars.CLOUDFLARE_D1_DATABASE_NAME }}
+          NUXT_PUBLIC_SITE_URL: ${{ vars.SITE_URL }}
+          NUXT_APP_BASE_URL: '/'
+          TEAM_DOMAIN: ${{ secrets.TEAM_DOMAIN }}
+          POLICY_AUD: ${{ secrets.POLICY_AUD }}
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
+          IS_MANUAL_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${CLOUDFLARE_D1_DATABASE_ID:-}" ] || [ -z "${CLOUDFLARE_CUSTOM_DOMAIN:-}" ]; then
+            if [ "${IS_MANUAL_DEPLOY}" = "true" ]; then
+              echo "::error::Manual deploy requested, but required Cloudflare secrets are missing in the 'production' GitHub Environment."
+              exit 1
+            fi
+            echo "::notice::Skipping Cloudflare deploy because required secrets are not yet configured in the 'production' GitHub Environment."
+            exit 0
+          fi
+
+          pnpm run cf:config
+          DB_NAME="${CLOUDFLARE_D1_DATABASE_NAME:-markdown-resume-db}"
+          pnpm exec wrangler d1 migrations apply "${DB_NAME}" --remote --config .wrangler/wrangler.deploy.json
+          pnpm exec wrangler deploy --config .wrangler/wrangler.deploy.json
+
+          if [ -n "${TEAM_DOMAIN:-}" ] && [ -n "${POLICY_AUD:-}" ] && [ -n "${OWNER_EMAIL:-}" ]; then
+            node -e 'process.stdout.write(JSON.stringify({
+              TEAM_DOMAIN: process.env.TEAM_DOMAIN,
+              POLICY_AUD: process.env.POLICY_AUD,
+              OWNER_EMAIL: process.env.OWNER_EMAIL,
+            }))' | pnpm exec wrangler secret bulk --config .wrangler/wrangler.deploy.json
+          else
+            echo "::error::TEAM_DOMAIN, POLICY_AUD, and OWNER_EMAIL secrets must be set in the 'production' GitHub Environment."
+            exit 1
+          fi

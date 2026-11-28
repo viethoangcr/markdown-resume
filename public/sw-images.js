@@ -48,8 +48,8 @@ async function getImageFromDb(id) {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  if (event.request.method !== "GET") {
-    return; // let everything else pass through
+  if (event.request.method !== "GET" || url.pathname.startsWith("/api/")) {
+    return; // let API requests and non-GET pass straight through to the Worker
   }
 
   const segmentIndex = url.pathname.lastIndexOf(IMAGE_URL_SEGMENT);
@@ -62,7 +62,8 @@ self.addEventListener("fetch", (event) => {
     getImageFromDb(id)
       .then((item) => {
         if (!item) {
-          return new Response("Image not found", { status: 404 });
+          // Fall back to authenticated Cloudflare D1 image API for legacy ./images/<id> links
+          return fetch(`/api/images/${encodeURIComponent(id)}`, { credentials: "same-origin" });
         }
         return new Response(item.blob, {
           status: 200,
@@ -72,6 +73,6 @@ self.addEventListener("fetch", (event) => {
           }
         });
       })
-      .catch(() => new Response("Error reading image", { status: 500 }))
+      .catch(() => fetch(`/api/images/${encodeURIComponent(id)}`, { credentials: "same-origin" }))
   );
 });

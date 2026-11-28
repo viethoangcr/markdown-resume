@@ -5,15 +5,23 @@ import {
   getDefaultFullName,
   getDefaultPaperSize,
 } from './defaultSettings'
+import {
+  deleteCloudResume,
+  fetchCloudResume,
+  fetchCloudResumes,
+  importCloudResumes,
+  putCloudResume,
+} from './cloudStorage'
 import { isValidResume } from '~/utils/resumeValidation'
 import type { ResumeStorage, ResumeStorageItem, ResumeStyles, PaperType } from '~/types'
 
 const MARKDOWN_RESUME_KEY = 'MARKDOWN_RESUME_data'
 
+// Intentionally clears only local browser cache, never the cloud D1 database.
 export const clearResumeStorage = () => localForage.removeItem(MARKDOWN_RESUME_KEY)
 
 export const getStorage = async () =>
-  isClient ? localForage.getItem<ResumeStorage>(MARKDOWN_RESUME_KEY) : null
+  isClient ? fetchCloudResumes() : null
 
 export const getResumeList = async () => {
   const storage = (await getStorage()) || {}
@@ -69,10 +77,7 @@ export const saveResume = async (
   resume: ResumeStorageItem,
   showToast = true,
 ) => {
-  const storage = (await getStorage()) || {}
-  storage[id] = resume
-
-  await localForage.setItem(MARKDOWN_RESUME_KEY, storage)
+  await putCloudResume(id, resume)
 
   if (showToast) {
     const toast = useAppToast()
@@ -146,25 +151,28 @@ export const saveResumesToLocal = async () => {
 export const importResumesFromLocal = async (callback?: () => void) => {
   const toast = useAppToast()
 
-  const storage = (await getStorage()) || {}
-
   const merge = async (content: string) => {
-    const data = JSON.parse(content) as ResumeStorage
+    try {
+      const data = JSON.parse(content) as unknown
 
-    if (!Object.values(data).every(isValidResume)) {
+      if (
+        !data
+        || typeof data !== 'object'
+        || Array.isArray(data)
+        || !Object.values(data).every(isValidResume)
+      ) {
+        toast.import(false)
+        return
+      }
+
+      await importCloudResumes(data as ResumeStorage)
+      toast.import(true)
+
+      if (callback) callback()
+    }
+    catch {
       toast.import(false)
-      return
     }
-
-    const newStorage = {
-      ...storage,
-      ...data,
-    }
-
-    await localForage.setItem(MARKDOWN_RESUME_KEY, newStorage)
-    toast.import(true)
-
-    if (callback) callback()
   }
 
   uploadFile(merge, '.json')
@@ -172,25 +180,22 @@ export const importResumesFromLocal = async (callback?: () => void) => {
 
 export const deleteResume = async (id: string) => {
   const toast = useAppToast()
-  const storage = await getStorage()
+  const deletedName = await deleteCloudResume(id)
 
-  if (storage && storage[id]) {
-    const name = storage[id].name
-    const { [id]: _removed, ...remaining } = storage
-
-    await localForage.setItem(MARKDOWN_RESUME_KEY, remaining)
-
-    toast.delete(name)
+  if (deletedName) {
+    toast.delete(deletedName)
   }
 }
 
 export const switchResume = async (id: string) => {
-  const toast = useAppToast()
-  const storage = await getStorage()
+  if (!isClient) return false
 
-  if (storage && storage[id]) {
-    setResume(id, storage[id])
-    toast.switch(storage[id].name)
+  const toast = useAppToast()
+  const resume = await fetchCloudResume(id)
+
+  if (resume) {
+    setResume(id, resume)
+    toast.switch(resume.name)
     return true
   }
 
@@ -230,18 +235,21 @@ export const duplicateResume = async (id: string) => {
     const newName = `${baseName} copy ${newCopyNumber}`
     resume.name = newName
     resume.update = newId
-    storage[newId] = resume
 
-    await localForage.setItem(MARKDOWN_RESUME_KEY, storage)
+    await putCloudResume(newId, resume)
     toast.duplicate(originalName, newName)
   }
 }
 
 export const renameResume = async (id: string, name: string) => {
-  const storage = (await getStorage()) || {}
-  storage[id]!.name = name
+  const existing = await fetchCloudResume(id)
+  if (!existing) return
 
-  await localForage.setItem(MARKDOWN_RESUME_KEY, storage)
+  await putCloudResume(id, {
+    ...existing,
+    name,
+    update: new Date().getTime().toString(),
+  })
 
   const toast = useAppToast()
   toast.save()
