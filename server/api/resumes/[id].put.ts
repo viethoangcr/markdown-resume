@@ -2,6 +2,7 @@ import { createError, defineEventHandler, getRouterParam, readBody } from 'h3'
 import { isValidResume } from '~/utils/resumeValidation'
 import {
   getDb,
+  getUserId,
   isSafeResumeId,
   MAX_RESUME_BYTES,
   MAX_VERSIONS_PER_RESUME,
@@ -42,15 +43,16 @@ export default defineEventHandler(async (event) => {
 
   const nowMs = Date.now()
   const now = normalizeTimestamp(body.update, String(nowMs))
+  const userId = getUserId(event)
   const db = getDb(event)
 
   const existing = await db
     .prepare(
       `SELECT name, markdown, css, styles_json, created_at
        FROM resumes
-       WHERE id = ? AND deleted_at IS NULL`,
+       WHERE user_id = ? AND id = ? AND deleted_at IS NULL`,
     )
-    .bind(id)
+    .bind(userId, id)
     .first<ExistingResumeRow>()
 
   const statements = []
@@ -70,11 +72,11 @@ export default defineEventHandler(async (event) => {
       const latestVersion = await db
         .prepare(
           `SELECT created_at FROM resume_versions
-           WHERE resume_id = ?
+           WHERE user_id = ? AND resume_id = ?
            ORDER BY id DESC
            LIMIT 1`,
         )
-        .bind(id)
+        .bind(userId, id)
         .first<{ created_at: string }>()
       const lastSnapshotMs = latestVersion ? Number(latestVersion.created_at) : 0
       shouldSnapshot = !Number.isFinite(lastSnapshotMs)
@@ -85,24 +87,25 @@ export default defineEventHandler(async (event) => {
       statements.push(
         db
           .prepare(
-            `INSERT INTO resume_versions (resume_id, name, markdown, css, styles_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO resume_versions (user_id, resume_id, name, markdown, css, styles_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
           )
-          .bind(id, existing.name, existing.markdown, existing.css, existing.styles_json, String(nowMs)),
+          .bind(userId, id, existing.name, existing.markdown, existing.css, existing.styles_json, String(nowMs)),
       )
       statements.push(
         db
           .prepare(
             `DELETE FROM resume_versions
-             WHERE resume_id = ?
+             WHERE user_id = ?
+               AND resume_id = ?
                AND id NOT IN (
                  SELECT id FROM resume_versions
-                 WHERE resume_id = ?
+                 WHERE user_id = ? AND resume_id = ?
                  ORDER BY id DESC
                  LIMIT ?
                )`,
           )
-          .bind(id, id, MAX_VERSIONS_PER_RESUME),
+          .bind(userId, id, userId, id, MAX_VERSIONS_PER_RESUME),
       )
     }
   }
@@ -110,9 +113,9 @@ export default defineEventHandler(async (event) => {
   statements.push(
     db
       .prepare(
-        `INSERT INTO resumes (id, name, markdown, css, styles_json, updated_at, created_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
-         ON CONFLICT(id) DO UPDATE SET
+        `INSERT INTO resumes (user_id, id, name, markdown, css, styles_json, updated_at, created_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(user_id, id) DO UPDATE SET
            name = excluded.name,
            markdown = excluded.markdown,
            css = excluded.css,
@@ -120,7 +123,7 @@ export default defineEventHandler(async (event) => {
            updated_at = excluded.updated_at,
            deleted_at = NULL`,
       )
-      .bind(id, body.name, body.markdown, body.css, stylesJson, now, existing?.created_at || now),
+      .bind(userId, id, body.name, body.markdown, body.css, stylesJson, now, existing?.created_at || now),
   )
 
   await db.batch(statements)

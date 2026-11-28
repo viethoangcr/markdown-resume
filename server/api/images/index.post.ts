@@ -3,6 +3,7 @@ import {
   detectImageMime,
   generateSecureImageId,
   getDb,
+  getUserId,
   MAX_IMAGE_BYTES,
 } from '../../utils/cloudflare'
 
@@ -35,13 +36,14 @@ export default defineEventHandler(async (event) => {
   const size = bytes.byteLength
   const createdAt = new Date().toISOString()
 
+  const userId = getUserId(event)
   const db = getDb(event)
   await db
     .prepare(
-      `INSERT INTO images (id, name, mime_type, size, data, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO images (user_id, id, name, mime_type, size, data, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(id, name, detectedMime, size, bytes, createdAt)
+    .bind(userId, id, name, detectedMime, size, bytes, createdAt)
     .run()
 
   return {

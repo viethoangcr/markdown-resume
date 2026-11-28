@@ -1,16 +1,16 @@
 # Cloudflare Workers + D1 Deployment Guide
 
-This fork runs `junian/markdown-resume` as a private, authenticated personal resume workspace on **Cloudflare Workers + D1 + Cloudflare Access (Email OTP)**.
+This fork runs `junian/markdown-resume` as a private, multi-user authenticated resume workspace on **Cloudflare Workers + D1 + Cloudflare Access (Email OTP / Zero Trust)**.
 
 No personal domains, emails, Cloudflare IDs, or secrets are committed to this public repository—all deployment and authentication settings are supplied via gitignored local `.env` / `.dev.vars` files or GitHub Environment secrets/variables.
 
 ## Architecture
 
 - **Hosting**: Cloudflare Workers + Workers Static Assets (`wrangler.jsonc`, Nitro `cloudflare_module` preset) bound to your custom subdomain at deploy time (`workers_dev` and `preview_urls` disabled).
-- **Database**: Cloudflare D1 (`migrations/0001_initial.sql`) storing resumes, throttled automatic version history (`resume_versions`, up to 20 snapshots per resume), uploaded images (up to 1.5 MB each, server-side PNG/JPEG/WebP/GIF magic-byte verified), and settings.
+- **Database**: Cloudflare D1 (`migrations/0001_initial.sql`) storing per-user isolated resumes (`user_id` = normalized Access email), throttled automatic version history (`resume_versions`, up to 20 snapshots per resume), uploaded image BLOBs (up to 1.5 MB each, server-side PNG/JPEG/WebP/GIF magic-byte verified), and settings.
 - **Security**:
-  - Entire subdomain gated behind a Cloudflare Access Self-Hosted App with a reusable Allow policy for your email (Email OTP).
-  - Defense-in-depth JWT verification in `server/middleware/auth.ts` (`jose` RS256 verifying `Cf-Access-Jwt-Assertion` against your team JWKS, `POLICY_AUD`, and `OWNER_EMAIL`) plus fail-closed same-origin CSRF checks on mutating `/api/*` requests.
+  - Entire subdomain gated behind a Cloudflare Access Self-Hosted App with an Allow policy for your authorized users (e.g., Email OTP or identity provider).
+  - Defense-in-depth JWT verification in `server/middleware/auth.ts` (`jose` RS256 verifying `Cf-Access-Jwt-Assertion` against your team JWKS and `POLICY_AUD`) plus per-user tenant isolation on every `/api/*` query and fail-closed same-origin CSRF checks on mutating requests.
   - "Erase All Data" in Settings clears local browser caches only; it never deletes cloud D1 data.
 
 ## Branching & Syncing Upstream Commits
@@ -83,7 +83,6 @@ Nothing in `nuxt dev` touches Cloudflare's network or your account:
     - `CLOUDFLARE_CUSTOM_DOMAIN`: e.g. `cv.example.com`
     - `TEAM_DOMAIN`: e.g. `https://<your-team>.cloudflareaccess.com`
     - `POLICY_AUD`: your Cloudflare Access application Audience (AUD) tag
-    - `OWNER_EMAIL`: your authorized owner email address
     - `CLOUDFLARE_API_TOKEN`: custom Cloudflare API token with least-privilege permissions:
       - **Account → Workers Scripts: Edit**
       - **Account → D1: Edit**

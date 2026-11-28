@@ -35,7 +35,7 @@ Read this file before making changes so you preserve security, public-repo priva
 - `wrangler.jsonc` — Generic public Workers + Static Assets config (`workers_dev: false`, `preview_urls: false`, placeholder D1 `database_id`, observability logs + traces). No personal routes, IDs, or secrets.
 - `scripts/cf-deploy-config.mjs` — Generates gitignored `.wrangler/wrangler.deploy.json` at deploy time from `wrangler.jsonc` + env vars (`.env` locally or GitHub Environment secrets in CI).
 - `configs/cloudflare.ts` — `withCloudflare(config)` wrapper applying `nitro-cloudflare-dev`, `@nuxt/content` D1 adapter, prerendered `/about` & `/privacy` `routeRules`, Nitro `cloudflare_module` preset, Vite `define` for `NUXT_PUBLIC_SITE_URL` / `NUXT_APP_BASE_URL`, and `pwa.workbox.navigateFallback: null`.
-- `migrations/0001_initial.sql` — D1 SQLite schema (`resumes`, `resume_versions`, `images`, `settings`).
+- `migrations/0001_initial.sql` — D1 SQLite schema (`resumes`, `resume_versions`, `images`, `settings`) with per-user `user_id` composite primary keys and indexes for multi-user tenant isolation.
 - `server/utils/cloudflare.ts` & `server/utils/cloudflare.test.ts` — Typed D1 binding helpers, `jose` RS256 Cloudflare Access JWT verification, fail-closed same-origin CSRF checks, magic-byte image MIME sniffing, ID/timestamp validators, and unit tests.
 - `server/middleware/auth.ts` — Protects all `/api/*` routes with Access JWT auth, same-origin CSRF enforcement, `X-Content-Type-Options: nosniff`, and default `Cache-Control: private, no-store`.
 - `server/api/resumes/*` — `index.get.ts`, `[id].get.ts`, `[id].put.ts` (1 MB cap + 60s-throttled snapshots into `resume_versions`, capped at 20 versions/resume), `[id].delete.ts` (soft-delete via `deleted_at`), `[id]/versions.get.ts`, `import.post.ts` (validated batch upsert, max 100 items).
@@ -50,7 +50,7 @@ Read this file before making changes so you preserve security, public-repo priva
 - `app/utils/database.ts` — Keeps upstream resume business logic; only the persistence primitives (`getStorage`, `saveResume`, delete/duplicate/rename/import writes) delegate to `resumeStore()`. Keeps `if (!isClient) return false` in `switchResume` (no unauthenticated SSR fetches) and `clearResumeStorage()` clearing local IndexedDB only.
 - `app/utils/imageDatabase.ts` — Thin wrapper over `imageStore()`; URL scheme, sorting, inline-on-export and delete semantics come from the active driver. Keeps `clearImageStorage()` local-only.
 - `app/components/images/ImageUpload.vue` — Restricts `accept` to `image/png,image/jpeg,image/webp,image/gif` (max 1.5 MB) and surfaces upload error toasts.
-- `app/components/shared/MainSidebar.vue` — Appends a **Sign out** item (`to: '/cdn-cgi/access/logout', external: true`).
+- `app/components/shared/MainSidebar.vue` — Removes the upstream `LINKS` section and appends a **Sign out** item (`to: '/cdn-cgi/access/logout', external: true`).
 - `public/sw-images.js` — Lets `/api/*` pass through untouched and falls back to `/api/images/<id>` for legacy `./images/<id>` URLs missing from local IndexedDB.
 - `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` — Adds `jose` (dep), `wrangler`, `@cloudflare/workers-types`, `nitro-cloudflare-dev`, `h3` (devDeps), `workerd: true` in `allowBuilds`, and Cloudflare scripts grouped at the bottom of `"scripts"`.
 - `vitest.config.ts` — Includes `server/**/*.test.ts`.
@@ -60,7 +60,7 @@ Read this file before making changes so you preserve security, public-repo priva
 
 ## 3. Security & Runtime Invariants (Do Not Break)
 
-1. **Zero secrets/PII in git**: Keep `wrangler.jsonc` generic (placeholder UUID, no `routes`, no Access `vars`). Pass `TEAM_DOMAIN`, `POLICY_AUD`, `OWNER_EMAIL` as Worker secrets, and D1/domain config via `.env` / GitHub Environment `production`.
+1. **Zero secrets/PII in git**: Keep `wrangler.jsonc` generic (placeholder UUID, no `routes`, no Access `vars`). Pass `TEAM_DOMAIN` and `POLICY_AUD` as Worker secrets, and D1/domain config via `.env` / GitHub Environment `production`.
 2. **Production dev-bypass elimination**: `ALLOW_DEV_AUTH_BYPASS` must stay strictly inside `if (import.meta.dev)` in `server/utils/cloudflare.ts` so Vite/Nitro dead-code eliminates it from `.output/server/`. CI fails if `ALLOW_DEV_AUTH_BYPASS` appears in `.output/server/` (excluding `*.map`).
 3. **No Access bypass routes**: Keep `"workers_dev": false` and `"preview_urls": false` in `wrangler.jsonc`.
 4. **No PWA `navigateFallback` on Workers SSR**: Keep `pwa.workbox.navigateFallback: null` in `configs/cloudflare.ts`.

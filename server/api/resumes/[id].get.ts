@@ -1,6 +1,6 @@
 import { createError, defineEventHandler, getRouterParam } from 'h3'
 import type { ResumeStorageItem, ResumeStyles } from '~/types'
-import { getDb, isSafeResumeId } from '../../utils/cloudflare'
+import { getDb, getUserId, isSafeResumeId } from '../../utils/cloudflare'
 
 interface ResumeRow {
   id: string
@@ -17,14 +17,15 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Invalid resume ID' })
   }
 
+  const userId = getUserId(event)
   const db = getDb(event)
   const row = await db
     .prepare(
       `SELECT id, name, markdown, css, styles_json, updated_at
        FROM resumes
-       WHERE id = ? AND deleted_at IS NULL`,
+       WHERE user_id = ? AND id = ? AND deleted_at IS NULL`,
     )
-    .bind(id)
+    .bind(userId, id)
     .first<ResumeRow>()
 
   if (!row) {

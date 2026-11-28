@@ -1,5 +1,5 @@
 import { createError, defineEventHandler, getRouterParam } from 'h3'
-import { getDb, isSafeResumeId } from '../../../utils/cloudflare'
+import { getDb, getUserId, isSafeResumeId } from '../../../utils/cloudflare'
 
 interface VersionRow {
   id: number
@@ -14,15 +14,16 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Invalid resume ID' })
   }
 
+  const userId = getUserId(event)
   const db = getDb(event)
   const { results } = await db
     .prepare(
       `SELECT id, resume_id, name, created_at
        FROM resume_versions
-       WHERE resume_id = ?
+       WHERE user_id = ? AND resume_id = ?
        ORDER BY id DESC`,
     )
-    .bind(id)
+    .bind(userId, id)
     .all<VersionRow>()
 
   return { versions: results }

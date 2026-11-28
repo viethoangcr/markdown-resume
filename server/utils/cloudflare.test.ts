@@ -5,6 +5,7 @@ import {
   assertSameOrigin,
   detectImageMime,
   generateSecureImageId,
+  getUserId,
   isSafeImageId,
   isSafeResumeId,
   normalizeTimestamp,
@@ -50,7 +51,6 @@ describe('server/utils/cloudflare', () => {
   const baseEnv = {
     TEAM_DOMAIN: 'https://example-team.cloudflareaccess.com',
     POLICY_AUD: 'test-aud-123',
-    OWNER_EMAIL: 'owner@example.com',
   }
 
   beforeAll(async () => {
@@ -64,16 +64,20 @@ describe('server/utils/cloudflare', () => {
   })
 
   const signToken = async (claims: {
-    email?: string
+    email?: string | null
+    sub?: string
     aud?: string
     iss?: string
     exp?: string | number
   } = {}) => {
-    const jwt = new SignJWT({ email: claims.email ?? baseEnv.OWNER_EMAIL })
+    const payload = claims.email === null
+      ? {}
+      : { email: claims.email ?? 'alice@example.com' }
+    const jwt = new SignJWT(payload)
       .setProtectedHeader({ alg: 'RS256', kid: 'test-key-1' })
       .setIssuer(claims.iss ?? baseEnv.TEAM_DOMAIN)
       .setAudience(claims.aud ?? baseEnv.POLICY_AUD)
-      .setSubject('user-sub-1')
+      .setSubject(claims.sub ?? 'user-sub-1')
       .setIssuedAt()
 
     if (typeof claims.exp === 'number') {
@@ -187,8 +191,8 @@ describe('server/utils/cloudflare', () => {
       verifyAccessRequest(mockEvent({ env: baseEnv }), { jwksResolver }),
     ).rejects.toMatchObject({ statusCode: 401 })
 
-    // Valid token via Cf-Access-Jwt-Assertion header -> passes
-    const validJwt = await signToken()
+    // Valid token via Cf-Access-Jwt-Assertion header -> passes & normalizes email
+    const validJwt = await signToken({ email: 'Alice@Example.com', sub: 'user-sub-alice' })
     const user = await verifyAccessRequest(
       mockEvent({
         env: baseEnv,
@@ -196,7 +200,18 @@ describe('server/utils/cloudflare', () => {
       }),
       { jwksResolver },
     )
-    expect(user).toEqual({ email: baseEnv.OWNER_EMAIL, sub: 'user-sub-1' })
+    expect(user).toEqual({ email: 'alice@example.com', sub: 'user-sub-alice' })
+
+    // Another Access-authorized user -> passes with their own isolated identity
+    const secondUserJwt = await signToken({ email: 'bob@example.com', sub: 'user-sub-bob' })
+    const secondUser = await verifyAccessRequest(
+      mockEvent({
+        env: baseEnv,
+        headers: { 'cf-access-jwt-assertion': secondUserJwt },
+      }),
+      { jwksResolver },
+    )
+    expect(secondUser).toEqual({ email: 'bob@example.com', sub: 'user-sub-bob' })
 
     // Valid token via CF_Authorization cookie fallback -> passes
     const cookieUser = await verifyAccessRequest(
@@ -206,15 +221,15 @@ describe('server/utils/cloudflare', () => {
       }),
       { jwksResolver },
     )
-    expect(cookieUser.email).toBe(baseEnv.OWNER_EMAIL)
+    expect(cookieUser.email).toBe('alice@example.com')
 
-    // Wrong email -> 403
-    const wrongEmailJwt = await signToken({ email: 'attacker@example.com' })
+    // Token missing email claim -> 403
+    const missingEmailJwt = await signToken({ email: null })
     await expect(
       verifyAccessRequest(
         mockEvent({
           env: baseEnv,
-          headers: { 'cf-access-jwt-assertion': wrongEmailJwt },
+          headers: { 'cf-access-jwt-assertion': missingEmailJwt },
         }),
         { jwksResolver },
       ),
@@ -243,5 +258,14 @@ describe('server/utils/cloudflare', () => {
         { jwksResolver },
       ),
     ).rejects.toMatchObject({ statusCode: 403 })
+  })
+
+  it('requires authenticated user context in getUserId', () => {
+    const unauthEvent = mockEvent()
+    expect(() => getUserId(unauthEvent)).toThrow()
+
+    const authedEvent = mockEvent()
+    authedEvent.context.authUser = { email: 'alice@example.com', sub: 'user-sub-alice' }
+    expect(getUserId(authedEvent)).toBe('alice@example.com')
   })
 })

@@ -2,6 +2,7 @@ import { createError, defineEventHandler, getRouterParam, setHeader } from 'h3'
 import {
   ALLOWED_IMAGE_MIMES,
   getDb,
+  getUserId,
   isSafeImageId,
   toUint8Array,
 } from '../../utils/cloudflare'
@@ -17,10 +18,11 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Invalid image ID' })
   }
 
+  const userId = getUserId(event)
   const db = getDb(event)
   const row = await db
-    .prepare('SELECT mime_type, data FROM images WHERE id = ?')
-    .bind(id)
+    .prepare('SELECT mime_type, data FROM images WHERE user_id = ? AND id = ?')
+    .bind(userId, id)
     .first<ImageDataRow>()
 
   if (!row) {

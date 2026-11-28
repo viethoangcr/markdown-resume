@@ -3,6 +3,7 @@ import type { ResumeStorage } from '~/types'
 import { isValidResume } from '~/utils/resumeValidation'
 import {
   getDb,
+  getUserId,
   isSafeResumeId,
   MAX_RESUME_BYTES,
   normalizeTimestamp,
@@ -30,6 +31,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  const userId = getUserId(event)
   const db = getDb(event)
   const statements = []
   const fallbackNow = String(Date.now())
@@ -59,9 +61,9 @@ export default defineEventHandler(async (event) => {
     statements.push(
       db
         .prepare(
-          `INSERT INTO resumes (id, name, markdown, css, styles_json, updated_at, created_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
-           ON CONFLICT(id) DO UPDATE SET
+          `INSERT INTO resumes (user_id, id, name, markdown, css, styles_json, updated_at, created_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT(user_id, id) DO UPDATE SET
              name = excluded.name,
              markdown = excluded.markdown,
              css = excluded.css,
@@ -69,7 +71,7 @@ export default defineEventHandler(async (event) => {
              updated_at = excluded.updated_at,
              deleted_at = NULL`,
         )
-        .bind(id, resume.name, resume.markdown, resume.css, stylesJson, updatedAt, updatedAt),
+        .bind(userId, id, resume.name, resume.markdown, resume.css, stylesJson, updatedAt, updatedAt),
     )
   }
 

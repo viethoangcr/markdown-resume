@@ -1,5 +1,5 @@
 import { defineEventHandler, getQuery } from 'h3'
-import { getDb } from '../../utils/cloudflare'
+import { getDb, getUserId } from '../../utils/cloudflare'
 
 interface ImageMetaRow {
   id: string
@@ -14,13 +14,16 @@ export default defineEventHandler(async (event) => {
   const sortAsc = query.sort === 'asc'
   const order = sortAsc ? 'ASC' : 'DESC'
 
+  const userId = getUserId(event)
   const db = getDb(event)
   const { results } = await db
     .prepare(
       `SELECT id, name, mime_type, size, created_at
        FROM images
+       WHERE user_id = ?
        ORDER BY created_at ${order}`,
     )
+    .bind(userId)
     .all<ImageMetaRow>()
 
   return {

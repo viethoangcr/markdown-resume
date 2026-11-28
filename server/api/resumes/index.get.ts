@@ -1,6 +1,6 @@
 import { defineEventHandler } from 'h3'
 import type { ResumeStorage, ResumeStorageItem, ResumeStyles } from '~/types'
-import { getDb } from '../../utils/cloudflare'
+import { getDb, getUserId } from '../../utils/cloudflare'
 
 interface ResumeRow {
   id: string
@@ -12,14 +12,16 @@ interface ResumeRow {
 }
 
 export default defineEventHandler(async (event) => {
+  const userId = getUserId(event)
   const db = getDb(event)
   const { results } = await db
     .prepare(
       `SELECT id, name, markdown, css, styles_json, updated_at
        FROM resumes
-       WHERE deleted_at IS NULL
+       WHERE user_id = ? AND deleted_at IS NULL
        ORDER BY updated_at DESC`,
     )
+    .bind(userId)
     .all<ResumeRow>()
 
   const resumes: ResumeStorage = {}

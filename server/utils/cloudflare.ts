@@ -7,7 +7,7 @@ export interface CloudflareBindings {
   DB?: D1Database
   TEAM_DOMAIN?: string
   POLICY_AUD?: string
-  OWNER_EMAIL?: string
+  DEV_USER_EMAIL?: string
   ALLOW_DEV_AUTH_BYPASS?: string
 }
 
@@ -39,25 +39,13 @@ const getJwks = (teamDomain: string) => {
   return jwks
 }
 
-const timingSafeEqualString = (a: string, b: string): boolean => {
-  const encoder = new TextEncoder()
-  const aBytes = encoder.encode(a)
-  const bBytes = encoder.encode(b)
-  if (aBytes.length !== bBytes.length) return false
-  let diff = 0
-  for (let i = 0; i < aBytes.length; i++) {
-    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0)
-  }
-  return diff === 0
-}
-
 export const getCloudflareEnv = (event: H3Event): CloudflareBindings => {
   const cfEnv = (event.context.cloudflare as { env?: CloudflareBindings } | undefined)?.env
   if (cfEnv) return cfEnv
   return {
     TEAM_DOMAIN: process.env.TEAM_DOMAIN,
     POLICY_AUD: process.env.POLICY_AUD,
-    OWNER_EMAIL: process.env.OWNER_EMAIL,
+    DEV_USER_EMAIL: process.env.DEV_USER_EMAIL,
   }
 }
 
@@ -71,6 +59,19 @@ export const getDb = (event: H3Event): D1Database => {
   }
   return env.DB
 }
+
+export const getAuthUser = (event: H3Event): AuthUser => {
+  const user = event.context.authUser as AuthUser | undefined
+  if (!user?.email) {
+    throw createError({
+      statusCode: 401,
+      statusMessage: 'Authenticated user context is missing',
+    })
+  }
+  return user
+}
+
+export const getUserId = (event: H3Event): string => getAuthUser(event).email
 
 export interface VerifyAccessOptions {
   jwksResolver?: Parameters<typeof jwtVerify>[1]
@@ -87,18 +88,18 @@ export const verifyAccessRequest = async (
   if (import.meta.dev) {
     const devBypass = env.ALLOW_DEV_AUTH_BYPASS ?? process.env.ALLOW_DEV_AUTH_BYPASS
     if (devBypass === 'true') {
+      const email = (env.DEV_USER_EMAIL || process.env.DEV_USER_EMAIL || 'dev@local').trim().toLowerCase()
       return {
-        email: env.OWNER_EMAIL || 'dev@local',
-        sub: 'dev-local',
+        email,
+        sub: `dev:${email}`,
       }
     }
   }
 
   const teamDomain = env.TEAM_DOMAIN?.replace(/\/+$/, '')
   const policyAud = env.POLICY_AUD?.trim()
-  const ownerEmail = env.OWNER_EMAIL?.trim().toLowerCase()
 
-  if (!teamDomain || !policyAud || !ownerEmail) {
+  if (!teamDomain || !policyAud) {
     throw createError({
       statusCode: 500,
       statusMessage: 'Cloudflare Access auth environment variables are not configured',
@@ -122,16 +123,16 @@ export const verifyAccessRequest = async (
     })
 
     const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : ''
-    if (!email || !timingSafeEqualString(email, ownerEmail)) {
+    if (!email) {
       throw createError({
         statusCode: 403,
-        statusMessage: 'Authenticated user is not authorized',
+        statusMessage: 'Authenticated token is missing an email identity',
       })
     }
 
     return {
       email,
-      sub: typeof payload.sub === 'string' ? payload.sub : email,
+      sub: typeof payload.sub === 'string' && payload.sub.trim() ? payload.sub.trim() : email,
     }
   }
   catch (err: unknown) {

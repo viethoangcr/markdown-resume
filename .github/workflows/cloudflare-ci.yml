@@ -167,7 +167,6 @@ jobs:
           NUXT_APP_BASE_URL: '/'
           TEAM_DOMAIN: ${{ secrets.TEAM_DOMAIN }}
           POLICY_AUD: ${{ secrets.POLICY_AUD }}
-          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
           IS_MANUAL_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}
         run: |
           set -euo pipefail
@@ -185,13 +184,12 @@ jobs:
           pnpm exec wrangler d1 migrations apply "${DB_NAME}" --remote --config .wrangler/wrangler.deploy.json
           pnpm exec wrangler deploy --config .wrangler/wrangler.deploy.json
 
-          if [ -n "${TEAM_DOMAIN:-}" ] && [ -n "${POLICY_AUD:-}" ] && [ -n "${OWNER_EMAIL:-}" ]; then
+          if [ -n "${TEAM_DOMAIN:-}" ] && [ -n "${POLICY_AUD:-}" ]; then
             node -e 'process.stdout.write(JSON.stringify({
               TEAM_DOMAIN: process.env.TEAM_DOMAIN,
               POLICY_AUD: process.env.POLICY_AUD,
-              OWNER_EMAIL: process.env.OWNER_EMAIL,
             }))' | pnpm exec wrangler secret bulk --config .wrangler/wrangler.deploy.json
           else
-            echo "::error::TEAM_DOMAIN, POLICY_AUD, and OWNER_EMAIL secrets must be set in the 'production' GitHub Environment."
+            echo "::error::TEAM_DOMAIN and POLICY_AUD secrets must be set in the 'production' GitHub Environment."
             exit 1
           fi
