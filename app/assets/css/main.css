@@ -22,7 +22,12 @@ body {
   --font-ui: Seravek, 'Gill Sans Nova', Ubuntu, Calibri, 'DejaVu Sans', source-sans-pro, sans-serif;
 }
 
-svg.iconify {
+span.iconify {
+  @apply inline-flex items-center align-[-0.125em];
+}
+
+svg.iconify,
+span.iconify > svg {
   @apply inline-block;
 }
 
