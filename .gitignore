@@ -22,3 +22,11 @@ logs
 .env
 .env.*
 !.env.example
+!.env.cloudflare.example
+
+# Cloudflare Wrangler
+.wrangler
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+worker-configuration.d.ts

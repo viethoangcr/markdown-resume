@@ -1,0 +1,80 @@
+import type { NuxtConfig } from 'nuxt/schema'
+
+const CONTENT_PRERENDER_RULES = {
+  '/about': { prerender: true },
+  '/privacy': { prerender: true },
+  '/en/about': { prerender: true },
+  '/en/privacy': { prerender: true },
+  '/id/about': { prerender: true },
+  '/id/privacy': { prerender: true },
+  '/sp/about': { prerender: true },
+  '/sp/privacy': { prerender: true },
+  '/zh-cn/about': { prerender: true },
+  '/zh-cn/privacy': { prerender: true },
+} as const
+
+/**
+ * Applies Cloudflare Workers + D1 + SSR PWA overrides on top of upstream's
+ * Nuxt config so `nuxt.config.ts`, `configs/pwa.ts`, and `configs/siteConfig.ts`
+ * stay clean for upstream merges with zero personal values committed.
+ */
+export const withCloudflare = (config: NuxtConfig): NuxtConfig => {
+  const existingModules = config.modules ?? []
+  const existingPrerenderRoutes = config.nitro?.prerender?.routes ?? []
+  const existingPwa = config.pwa && typeof config.pwa === 'object' ? config.pwa : undefined
+  const siteUrl = process.env.NUXT_PUBLIC_SITE_URL || 'http://localhost:3000'
+  const baseUrl = process.env.NUXT_APP_BASE_URL || '/'
+
+  return {
+    ...config,
+    modules: ['nitro-cloudflare-dev', ...existingModules],
+    content: {
+      ...config.content,
+      database: {
+        type: 'd1',
+        bindingName: 'DB',
+      },
+    },
+    routeRules: {
+      ...config.routeRules,
+      ...CONTENT_PRERENDER_RULES,
+    },
+    nitro: {
+      ...config.nitro,
+      preset: process.env.NITRO_PRESET || 'cloudflare_module',
+      prerender: {
+        ...config.nitro?.prerender,
+        routes: [...new Set([...existingPrerenderRoutes, '/about', '/privacy'])],
+      },
+    },
+    vite: {
+      ...config.vite,
+      define: {
+        ...config.vite?.define,
+        // Inject site URL & base URL into client bundles so upstream `configs/siteConfig.ts`
+        // does not need to be edited with personal deployment defaults.
+        'process.env.NUXT_PUBLIC_SITE_URL': JSON.stringify(siteUrl),
+        'process.env.NUXT_APP_BASE_URL': JSON.stringify(baseUrl),
+      },
+    },
+    runtimeConfig: {
+      ...config.runtimeConfig,
+      public: {
+        ...config.runtimeConfig?.public,
+        // `local` keeps upstream IndexedDB storage; `cloud` uses the D1 API.
+        storageDriver: process.env.NUXT_PUBLIC_STORAGE_DRIVER || 'cloud',
+      },
+    },
+    pwa: existingPwa
+      ? {
+          ...existingPwa,
+          workbox: {
+            ...existingPwa.workbox,
+            // Disable SPA navigateFallback on Workers SSR so page navigations and
+            // Cloudflare Access session redirects always reach the server directly.
+            navigateFallback: null,
+          },
+        }
+      : config.pwa,
+  }
+}

@@ -1,9 +1,10 @@
 import { siteConfig } from './configs/siteConfig'
 import { pwa } from './configs/pwa'
 import { i18n } from './configs/i18n'
+import { withCloudflare } from './configs/cloudflare'
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
-export default defineNuxtConfig({
+export default defineNuxtConfig(withCloudflare({
 
   modules: [
     '@vueuse/nuxt',
@@ -134,4 +135,4 @@ export default defineNuxtConfig({
     zeroRuntime: true,
   },
 
-})
+}))

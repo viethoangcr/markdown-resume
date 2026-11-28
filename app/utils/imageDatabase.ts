@@ -1,111 +1,53 @@
 import * as localForage from 'localforage'
-import { isClient, storageToList } from '~/libs/utils'
-import type { ImageStorage, ImageStorageItem, ImageListItem } from '~/types'
+import { isClient } from '~/libs/utils'
+import { imageStore } from './storage'
+import type { ImageListItem } from '~/types'
 
 const IMAGE_GALLERY_KEY = 'MARKDOWN_RESUME_images'
 
+// Intentionally clears only local browser cache, never cloud D1 images.
 export const clearImageStorage = () => localForage.removeItem(IMAGE_GALLERY_KEY)
 
-const IMAGE_URL_BASE = './images/'
+/** URL of an image in the active storage backend */
+export const getImageUrl = (id: string) => imageStore().urlFor(id)
 
-/** Stable URL served by the image Service Worker */
-export const getImageUrl = (id: string) => `${IMAGE_URL_BASE}${id}`
-
-export const getImageStorage = async () =>
-  isClient ? localForage.getItem<ImageStorage>(IMAGE_GALLERY_KEY) : null
-
-export const getImageList = async (sortAsc = false) => {
-  const storage = (await getImageStorage()) || {}
-
-  return storageToList(storage).sort((a, b) => {
-    const cmp = a.createdAt.localeCompare(b.createdAt)
-    return sortAsc ? cmp : -cmp
-  })
-}
+export const getImageList = async (sortAsc = false) =>
+  isClient ? imageStore().list(sortAsc) : []
 
 /**
- * Save an image Blob to IndexedDB.
- * localForage stores Blobs natively — no base64 conversion needed.
- *
- * @param name     Original file name
- * @param blob     The raw image Blob / File
- * @param mimeType MIME type (e.g. "image/png")
- * @param size     File size in bytes
+ * Save an image Blob via the active storage backend.
  */
 export const saveImage = async (
   name: string,
   blob: Blob,
   mimeType: string,
   size: number,
-): Promise<ImageListItem> => {
-  const storage = (await getImageStorage()) || {}
+): Promise<ImageListItem> => imageStore().save(name, blob, mimeType, size)
 
-  const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  const item: ImageStorageItem = {
-    name,
-    blob,
-    mimeType,
-    size,
-    createdAt: new Date().toISOString(),
-  }
-
-  storage[id] = item
-  await localForage.setItem(IMAGE_GALLERY_KEY, storage)
-
-  return { id, ...item }
-}
+const IMAGE_REFERENCE_PATTERN = /(?<=["'(])(?:https?:\/\/[^/"']*)?(?:\.\/images\/|\/api\/images\/)([\w-]+)/g
 
 /**
- * Replace all ./images/<id> src references in an HTML string
- * with inline base64 data URLs read from IndexedDB.
- *
- * Call this before exporting to HTML or DOCX so the output is self-contained.
+ * Replace all `/api/images/<id>` and legacy `./images/<id>` src references
+ * in an HTML string with inline base64 data URLs so exports are self-contained.
  */
 export const inlineImagesInHtml = async (html: string): Promise<string> => {
-  const storage = (await getImageStorage()) || {}
-
-  // Match both quoted src attributes and markdown-rendered img tags
-  const pattern = /\.\/images\/([\w-]+)/g
-
-  const matches = [...new Set([...html.matchAll(pattern)].map(m => m[1]!))]
+  const matches = [...new Set([...html.matchAll(IMAGE_REFERENCE_PATTERN)].map(m => m[1]!))]
   if (matches.length === 0) return html
 
-  // Build id → data URL map (only for ids that exist in storage)
+  const store = imageStore()
   const replacements: Record<string, string> = {}
   await Promise.all(
     matches.map(async (id) => {
-      const item = storage[id]
-      if (!item) return
-      replacements[id] = await blobToDataUrl(item.blob)
+      const dataUrl = await store.toDataUrl(id)
+      if (dataUrl) replacements[id] = dataUrl
     }),
   )
 
-  return html.replace(pattern, (match, id) => replacements[id] ?? match)
+  return html.replace(IMAGE_REFERENCE_PATTERN, (match, id) => replacements[id] ?? match)
 }
-
-const blobToDataUrl = (blob: Blob): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onloadend = () => resolve(reader.result as string)
-    reader.onerror = reject
-    reader.readAsDataURL(blob)
-  })
 
 /**
- * Delete an image from IndexedDB by id.
- *
- * @param id image id
- * @returns the name of the deleted image, or null if not found
+ * Delete an image by id via the active storage backend.
  */
-export const deleteImage = async (id: string): Promise<string | null> => {
-  const storage = await getImageStorage()
-
-  if (storage && storage[id]) {
-    const { name } = storage[id]
-    const { [id]: _removed, ...remaining } = storage
-    await localForage.setItem(IMAGE_GALLERY_KEY, remaining)
-    return name
-  }
-
-  return null
-}
+export const deleteImage = async (id: string): Promise<string | null> =>
+  imageStore().remove(id)
