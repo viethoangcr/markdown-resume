@@ -73,7 +73,7 @@ export const iconifyIconToSvg = async (
   // Icon names only contain URL-safe characters (letters, digits, -, :)
   // The SVG is identical across hosts, so the primary host URL is used as
   // the cache key even when the icon was resolved from a backup host.
-  const iconPath = `${name}.svg${
+  const iconPath = `${name.replace(':', '/')}.svg${
     numericSize ? `?height=${numericSize}` : ''
   }`
   const url = `${ICONIFY_API_HOSTS[0]}/${iconPath}`

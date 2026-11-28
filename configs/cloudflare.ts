@@ -28,6 +28,17 @@ export const withCloudflare = (config: NuxtConfig): NuxtConfig => {
   return {
     ...config,
     modules: ['nitro-cloudflare-dev', ...existingModules],
+    scripts: {
+      // Disable upstream Google Analytics (`googletagmanager.com/gtag/js`) in the private fork.
+      registry: {
+        googleAnalytics: false,
+      },
+    },
+    experimental: {
+      ...config.experimental,
+      // Disable `_payload.json` extraction/prefetching (`crossorigin="anonymous"` fails behind Cloudflare Access).
+      payloadExtraction: false,
+    },
     content: {
       ...config.content,
       database: {

@@ -52,7 +52,7 @@ describe('iconifyIconToSvg', () => {
   it('fetches the icon SVG from the Iconify API', async () => {
     const svg = await iconifyIconToSvg('mdi:home')
 
-    expect(fetchMock).toHaveBeenCalledWith('https://api.iconify.design/mdi:home.svg')
+    expect(fetchMock).toHaveBeenCalledWith('https://api.iconify.design/mdi/home.svg')
     expect(svg).toContain('<svg')
     expect(svg).toContain('viewBox="0 0 24 24"')
   })
@@ -60,14 +60,14 @@ describe('iconifyIconToSvg', () => {
   it('passes a numeric size as the API height parameter', async () => {
     const svg = await iconifyIconToSvg('mdi:home', { size: '24px' })
 
-    expect(fetchMock).toHaveBeenCalledWith('https://api.iconify.design/mdi:home.svg?height=24')
+    expect(fetchMock).toHaveBeenCalledWith('https://api.iconify.design/mdi/home.svg?height=24')
     expect(svg).toContain('width="24" height="24"')
   })
 
   it('scales em sizes via font-size on the SVG', async () => {
     const svg = await iconifyIconToSvg('mdi:home', { size: '1.5em' })
 
-    expect(fetchMock).toHaveBeenCalledWith('https://api.iconify.design/mdi:home.svg')
+    expect(fetchMock).toHaveBeenCalledWith('https://api.iconify.design/mdi/home.svg')
     expect(svg).toContain('style="font-size:1.5em"')
   })
 
@@ -116,8 +116,8 @@ describe('iconifyIconToSvg', () => {
 
     expect(svg).toBe(baseSvg)
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(fetchMock).toHaveBeenNthCalledWith(1, 'https://api.iconify.design/mdi:home.svg')
-    expect(fetchMock).toHaveBeenNthCalledWith(2, 'https://api.simplesvg.com/mdi:home.svg')
+    expect(fetchMock).toHaveBeenNthCalledWith(1, 'https://api.iconify.design/mdi/home.svg')
+    expect(fetchMock).toHaveBeenNthCalledWith(2, 'https://api.simplesvg.com/mdi/home.svg')
   })
 
   it('tries every host before giving up', async () => {
@@ -144,12 +144,12 @@ describe('svg cache', () => {
     await iconifyIconToSvg('mdi:home')
 
     expect(await getCachedSvgCount()).toBe(1)
-    expect(mockStore.has('MARKDOWN_RESUME_iconify_svg:https://api.iconify.design/mdi:home.svg')).toBe(true)
+    expect(mockStore.has('MARKDOWN_RESUME_iconify_svg:https://api.iconify.design/mdi/home.svg')).toBe(true)
   })
 
   it('reuses persisted icons without fetching again', async () => {
     mockStore.set(
-      'MARKDOWN_RESUME_iconify_svg:https://api.iconify.design/mdi:home.svg',
+      'MARKDOWN_RESUME_iconify_svg:https://api.iconify.design/mdi/home.svg',
       baseSvg,
     )
 
