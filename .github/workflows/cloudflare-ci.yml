@@ -111,7 +111,42 @@ jobs:
                 throw new Error(`Keep ${key} out of public wrangler.jsonc (use Worker secrets)`);
               }
             }
+            const assets = cfg.assets || {};
+            if (assets.not_found_handling !== "single-page-application") {
+              throw new Error("Workers Static Assets must serve the SPA shell (not_found_handling: single-page-application)");
+            }
+            if (
+              !Array.isArray(assets.run_worker_first)
+              || !assets.run_worker_first.includes("/api/*")
+              || assets.run_worker_first.some((route) => route !== "/api" && route !== "/api/*")
+            ) {
+              throw new Error("Restrict assets.run_worker_first to /api and /api/* (the Worker must only handle API requests)");
+            }
             console.log("wrangler.jsonc security & privacy assertions passed.");
+          '
+
+      - name: Static Assets architecture assertions
+        run: |
+          set -euo pipefail
+
+          # 5. Confirm the SPA shell is client-only and content pages are prerendered with SSR
+          node -e '
+            const fs = require("node:fs");
+            const shell = fs.readFileSync(".output/public/index.html", "utf8");
+            if (!shell.includes("data-ssr=\"false\"")) {
+              throw new Error(".output/public/index.html must be a client-only SPA shell");
+            }
+            const contentPages = [];
+            for (const locale of ["", "en/", "id/", "sp/", "zh-cn/"]) {
+              for (const page of ["about", "privacy"]) contentPages.push(`${locale}${page}/index.html`);
+            }
+            for (const page of contentPages) {
+              const html = fs.readFileSync(`.output/public/${page}`, "utf8");
+              if (html.includes("data-ssr=\"false\"")) {
+                throw new Error(`${page} must be prerendered with SSR content, not an empty SPA shell`);
+              }
+            }
+            console.log("Static Assets SPA shell & content page assertions passed.");
           '
 
       - name: Audit production dependencies

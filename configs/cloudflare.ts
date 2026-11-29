@@ -1,16 +1,16 @@
 import type { NuxtConfig } from 'nuxt/schema'
 
 const CONTENT_PRERENDER_RULES = {
-  '/about': { prerender: true },
-  '/privacy': { prerender: true },
-  '/en/about': { prerender: true },
-  '/en/privacy': { prerender: true },
-  '/id/about': { prerender: true },
-  '/id/privacy': { prerender: true },
-  '/sp/about': { prerender: true },
-  '/sp/privacy': { prerender: true },
-  '/zh-cn/about': { prerender: true },
-  '/zh-cn/privacy': { prerender: true },
+  '/about': { prerender: true, ssr: true },
+  '/privacy': { prerender: true, ssr: true },
+  '/en/about': { prerender: true, ssr: true },
+  '/en/privacy': { prerender: true, ssr: true },
+  '/id/about': { prerender: true, ssr: true },
+  '/id/privacy': { prerender: true, ssr: true },
+  '/sp/about': { prerender: true, ssr: true },
+  '/sp/privacy': { prerender: true, ssr: true },
+  '/zh-cn/about': { prerender: true, ssr: true },
+  '/zh-cn/privacy': { prerender: true, ssr: true },
 } as const
 
 /**
@@ -48,6 +48,9 @@ export const withCloudflare = (config: NuxtConfig): NuxtConfig => {
     },
     routeRules: {
       ...config.routeRules,
+      // The authenticated app is a client-rendered SPA served straight from
+      // Workers Static Assets; only `/api/*` requests reach the Worker.
+      '/**': { ssr: false },
       ...CONTENT_PRERENDER_RULES,
     },
     nitro: {
@@ -55,7 +58,9 @@ export const withCloudflare = (config: NuxtConfig): NuxtConfig => {
       preset: process.env.NITRO_PRESET || 'cloudflare_module',
       prerender: {
         ...config.nitro?.prerender,
-        routes: [...new Set([...existingPrerenderRoutes, '/about', '/privacy'])],
+        // `/` produces the SPA shell (`index.html`) used as the Static Assets
+        // `single-page-application` fallback; content pages stay prerendered.
+        routes: [...new Set([...existingPrerenderRoutes, '/', '/about', '/privacy'])],
       },
     },
     vite: {

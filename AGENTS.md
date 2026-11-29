@@ -32,14 +32,15 @@ Read this file before making changes so you preserve security, public-repo priva
 ## 2. What Changed vs. `upstream/master`
 
 ### Fork-Only Files (zero upstream merge-conflict surface)
-- `wrangler.jsonc` — Generic public Workers + Static Assets config (`workers_dev: false`, `preview_urls: false`, placeholder D1 `database_id`, observability logs + traces). No personal routes, IDs, or secrets.
+- `wrangler.jsonc` — Generic public Workers + Static Assets config (`workers_dev: false`, `preview_urls: false`, SPA `not_found_handling` + `run_worker_first: ["/api", "/api/*"]`, placeholder D1 `database_id`, observability logs + traces). No personal routes, IDs, or secrets.
 - `scripts/cf-deploy-config.mjs` — Generates gitignored `.wrangler/wrangler.deploy.json` at deploy time from `wrangler.jsonc` + env vars (`.env` locally or GitHub Environment secrets in CI).
-- `configs/cloudflare.ts` — `withCloudflare(config)` wrapper applying `nitro-cloudflare-dev`, `@nuxt/content` D1 adapter, prerendered `/about` & `/privacy` `routeRules`, Nitro `cloudflare_module` preset, Vite `define` for `NUXT_PUBLIC_SITE_URL` / `NUXT_APP_BASE_URL`, and `pwa.workbox.navigateFallback: null`.
+- `configs/cloudflare.ts` — `withCloudflare(config)` wrapper applying `nitro-cloudflare-dev`, client-only (`ssr: false`) app routes, prerendered SSR `/about` & `/privacy` route rules (all locales), `@nuxt/content` D1 adapter, Nitro `cloudflare_module` preset, Vite `define` for `NUXT_PUBLIC_SITE_URL` / `NUXT_APP_BASE_URL`, and `pwa.workbox.navigateFallback: null`.
 - `migrations/0001_initial.sql` — D1 SQLite schema (`resumes`, `resume_versions`, `images`, `settings`) with per-user `user_id` composite primary keys and indexes for multi-user tenant isolation.
 - `server/utils/cloudflare.ts` & `server/utils/cloudflare.test.ts` — Typed D1 binding helpers, `jose` RS256 Cloudflare Access JWT verification, fail-closed same-origin CSRF checks, magic-byte image MIME sniffing, ID/timestamp validators, and unit tests.
 - `server/middleware/auth.ts` — Protects all `/api/*` routes with Access JWT auth, same-origin CSRF enforcement, `X-Content-Type-Options: nosniff`, and default `Cache-Control: private, no-store`.
 - `server/api/resumes/*` — `index.get.ts`, `[id].get.ts`, `[id].put.ts` (1 MB cap + 60s-throttled snapshots into `resume_versions`, capped at 20 versions/resume), `[id].delete.ts` (soft-delete via `deleted_at`), `[id]/versions.get.ts`, `import.post.ts` (validated batch upsert, max 100 items).
 - `server/api/images/*` — `index.get.ts`, `index.post.ts` (max 1.5 MB safely under D1's 2 MB row limit, server-side PNG/JPEG/GIF/WebP magic-byte check, SVG rejected), `[id].get.ts` (binary stream with `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=3600`), `[id].delete.ts`.
+- `server/api/[...path].ts` & `server/api/index.ts` — JSON 404 for unknown `/api` and `/api/*` paths so they never fall through to the SPA renderer.
 - `app/utils/cloudStorage.ts` — Frontend `$fetch` client for all `/api/*` calls.
 - `app/utils/storage/*` — Swappable persistence drivers. `resumeStore.ts` / `imageStore.ts` each implement a `local` (upstream IndexedDB) and `cloud` (D1 API) backend; `index.ts` picks one from `NUXT_PUBLIC_STORAGE_DRIVER` (`cloud` default, `local` for upstream parity).
 - `.github/workflows/cloudflare-ci.yml` — Hardened CI/CD workflow for branch `prod` (leaves upstream's `master` GitHub Pages workflow untouched).
@@ -69,6 +70,7 @@ Read this file before making changes so you preserve security, public-repo priva
 7. **D1 row size limit**: D1 enforces a 2 MB max row/BLOB size; keep `MAX_IMAGE_BYTES = 1_500_000` and `MAX_RESUME_BYTES = 1_000_000`.
 8. **Settings "Erase All Data"**: Must only clear local browser caches/preferences, never wipe cloud D1 tables.
 9. **Storage driver parity**: `local` mode must stay behavior-compatible with upstream (IndexedDB + Service Worker image URLs). Never hard-code `/api/` storage calls in components — go through `app/utils/database.ts` / `app/utils/imageDatabase.ts`.
+10. **Static Assets SPA + API-only Worker**: Keep app routes client-rendered (`ssr: false`, empty `.output/public/index.html` shell), content pages prerendered with SSR (`ssr: true`), `assets.not_found_handling: single-page-application`, and `assets.run_worker_first` limited to `/api` and `/api/*`. CI asserts these in `wrangler.jsonc` and the build output.
 
 ---
 
