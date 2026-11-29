@@ -6,7 +6,7 @@ No personal domains, emails, Cloudflare IDs, or secrets are committed to this pu
 
 ## Architecture
 
-- **Hosting**: Cloudflare Workers + Workers Static Assets (`wrangler.jsonc`, Nitro `cloudflare_module` preset) bound to your custom subdomain at deploy time (`workers_dev` and `preview_urls` disabled).
+- **Hosting**: Cloudflare Workers + Workers Static Assets (`wrangler.jsonc`, Nitro `cloudflare_module` preset) bound to your custom subdomain at deploy time (`workers_dev` and `preview_urls` disabled). The frontend is a client-rendered SPA served directly from Static Assets (`not_found_handling: single-page-application`), the Worker only runs for `/api/*` (`run_worker_first`), and `/about` plus `/privacy` (all locales) stay prerendered with SSR content at build time.
 - **Database**: Cloudflare D1 (`migrations/0001_initial.sql`) storing per-user isolated resumes (`user_id` = normalized Access email), throttled automatic version history (`resume_versions`, up to 20 snapshots per resume), uploaded image BLOBs (up to 1.5 MB each, server-side PNG/JPEG/WebP/GIF magic-byte verified), and settings.
 - **Security**:
   - Entire subdomain gated behind a Cloudflare Access Self-Hosted App with an Allow policy for your authorized users (e.g., Email OTP or identity provider).
@@ -71,7 +71,7 @@ Nothing in `nuxt dev` touches Cloudflare's network or your account:
 
 ## GitHub Actions CI/CD (`.github/workflows/cloudflare-ci.yml`)
 
-- Every PR and push to `prod` runs lint, typecheck, unit tests, local D1 migrations, Workers build, `pnpm audit --prod --audit-level=high`, and security/privacy guardrails (verifying `ALLOW_DEV_AUTH_BYPASS` is dead-code eliminated from `.output/server/`, no `.env`/`.dev.vars` committed, no personal IDs/secrets in `wrangler.jsonc`, and `workers_dev: false`).
+- Every PR and push to `prod` runs lint, typecheck, unit tests, local D1 migrations, Workers build, `pnpm audit --prod --audit-level=high`, and security/privacy guardrails (verifying `ALLOW_DEV_AUTH_BYPASS` is dead-code eliminated from `.output/server/`, no `.env`/`.dev.vars` committed, no personal IDs/secrets in `wrangler.jsonc`, `workers_dev: false`, Static Assets SPA routing with `/api/*` Worker-only invocation, and prerendered content pages that are not empty SPA shells).
 - To enable automated deploys on pushes to `prod`, create a GitHub Environment named **`production`** with:
   - **Environment Variables**:
     - `SITE_URL`: e.g. `https://cv.example.com`
