@@ -10,52 +10,107 @@ export interface CloudImageMeta {
 
 export const CLOUD_IMAGE_URL_PREFIX = '/api/images/'
 
+export class SessionExpiredError extends Error {
+  constructor(message = 'Cloudflare Access session expired') {
+    super(message)
+    this.name = 'SessionExpiredError'
+  }
+}
+
+let reloadingForAuth = false
+
+export const resetSessionExpiredReloadState = (): void => {
+  reloadingForAuth = false
+}
+
+export const isSessionExpiredResponse = (response: Pick<Response, 'type' | 'status'>): boolean =>
+  response.type === 'opaqueredirect'
+  || response.status === 401
+  || (response.status >= 300 && response.status < 400)
+
+const triggerSessionReload = (): void => {
+  if (reloadingForAuth) return
+  reloadingForAuth = true
+  if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+    window.location.reload()
+  }
+}
+
+const cloudFetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
+  const response = await fetch(url, {
+    ...init,
+    credentials: 'same-origin',
+    redirect: 'manual',
+  })
+
+  if (isSessionExpiredResponse(response)) {
+    triggerSessionReload()
+    throw new SessionExpiredError()
+  }
+
+  return response
+}
+
+const cloudFetchJson = async <T>(url: string, init: RequestInit = {}): Promise<T> => {
+  const response = await cloudFetch(url, init)
+  if (!response.ok) {
+    throw new Error(`Request failed with status ${response.status}`)
+  }
+  return await response.json() as T
+}
+
 export const fetchCloudResumes = async (): Promise<ResumeStorage> => {
-  const res = await $fetch<{ resumes: ResumeStorage }>('/api/resumes')
+  const res = await cloudFetchJson<{ resumes: ResumeStorage }>('/api/resumes')
   return res.resumes
 }
 
 export const fetchCloudResume = async (id: string): Promise<ResumeStorageItem | null> => {
   try {
-    const res = await $fetch<{ id: string, resume: ResumeStorageItem }>(`/api/resumes/${encodeURIComponent(id)}`)
+    const res = await cloudFetchJson<{ id: string, resume: ResumeStorageItem }>(
+      `/api/resumes/${encodeURIComponent(id)}`,
+    )
     return res.resume
   }
-  catch {
+  catch (err) {
+    if (err instanceof SessionExpiredError) throw err
     return null
   }
 }
 
 export const putCloudResume = async (id: string, resume: ResumeStorageItem): Promise<void> => {
-  await $fetch(`/api/resumes/${encodeURIComponent(id)}`, {
+  await cloudFetchJson(`/api/resumes/${encodeURIComponent(id)}`, {
     method: 'PUT',
-    body: resume,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(resume),
   })
 }
 
 export const deleteCloudResume = async (id: string): Promise<string | null> => {
   try {
-    const res = await $fetch<{ ok: boolean, name: string }>(`/api/resumes/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    })
+    const res = await cloudFetchJson<{ ok: boolean, name: string }>(
+      `/api/resumes/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    )
     return res.name
   }
-  catch {
+  catch (err) {
+    if (err instanceof SessionExpiredError) throw err
     return null
   }
 }
 
 export const importCloudResumes = async (resumes: ResumeStorage): Promise<number> => {
-  const res = await $fetch<{ ok: boolean, count: number }>('/api/resumes/import', {
+  const res = await cloudFetchJson<{ ok: boolean, count: number }>('/api/resumes/import', {
     method: 'POST',
-    body: { resumes },
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resumes }),
   })
   return res.count
 }
 
 export const fetchCloudImages = async (sortAsc = false): Promise<ImageListItem[]> => {
-  const res = await $fetch<{ images: CloudImageMeta[] }>('/api/images', {
-    query: sortAsc ? { sort: 'asc' } : undefined,
-  })
+  const url = sortAsc ? '/api/images?sort=asc' : '/api/images'
+  const res = await cloudFetchJson<{ images: CloudImageMeta[] }>(url)
   return res.images.map(img => ({
     ...img,
     // Cloud images are streamed on demand via /api/images/:id instead of stored as IndexedDB Blobs
@@ -71,7 +126,7 @@ export const uploadCloudImage = async (
   const form = new FormData()
   form.append('file', blob, name)
 
-  const res = await $fetch<CloudImageMeta>('/api/images', {
+  const res = await cloudFetchJson<CloudImageMeta>('/api/images', {
     method: 'POST',
     body: form,
   })
@@ -84,21 +139,21 @@ export const uploadCloudImage = async (
 
 export const deleteCloudImage = async (id: string): Promise<string | null> => {
   try {
-    const res = await $fetch<{ ok: boolean, name: string }>(`/api/images/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    })
+    const res = await cloudFetchJson<{ ok: boolean, name: string }>(
+      `/api/images/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    )
     return res.name
   }
-  catch {
+  catch (err) {
+    if (err instanceof SessionExpiredError) throw err
     return null
   }
 }
 
 export const fetchCloudImageAsDataUrl = async (id: string): Promise<string | null> => {
   try {
-    const response = await fetch(`${CLOUD_IMAGE_URL_PREFIX}${encodeURIComponent(id)}`, {
-      credentials: 'same-origin',
-    })
+    const response = await cloudFetch(`${CLOUD_IMAGE_URL_PREFIX}${encodeURIComponent(id)}`)
     if (!response.ok) return null
     const blob = await response.blob()
     return await new Promise<string>((resolve, reject) => {
@@ -108,7 +163,8 @@ export const fetchCloudImageAsDataUrl = async (id: string): Promise<string | nul
       reader.readAsDataURL(blob)
     })
   }
-  catch {
+  catch (err) {
+    if (err instanceof SessionExpiredError) throw err
     return null
   }
 }

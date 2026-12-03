@@ -86,8 +86,10 @@ export const withCloudflare = (config: NuxtConfig): NuxtConfig => {
           ...existingPwa,
           workbox: {
             ...existingPwa.workbox,
-            // Disable SPA navigateFallback on Workers SSR so page navigations and
-            // Cloudflare Access session redirects always reach the server directly.
+            // Exclude HTML documents from precaching and disable SPA navigateFallback so
+            // document navigations and reloads always reach Cloudflare Access instead of
+            // serving a stale cached shell when the session has expired.
+            globPatterns: ['**/*.{js,css,otf,ttf,woff2,png,svg}'],
             navigateFallback: null,
           },
         }

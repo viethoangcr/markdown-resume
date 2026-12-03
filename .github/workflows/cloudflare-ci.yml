@@ -89,6 +89,12 @@ jobs:
             exit 1
           fi
 
+          # 3b. Confirm PWA SW does not precache / or index.html (breaks Cloudflare Access redirects)
+          if grep -Eq 'url:\s*"(/|index\.html)"' .output/public/sw.js; then
+            echo "::error::PWA service worker must not precache / or index.html (breaks Cloudflare Access redirects)"
+            exit 1
+          fi
+
           # 4. Confirm public wrangler.jsonc stays generic & Access-hardened (no secrets/personal IDs)
           node -e '
             const fs = require("node:fs");
